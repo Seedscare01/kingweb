@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   SEED_CATEGORIES,
@@ -166,6 +166,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [firestoreInventory, setFirestoreInventory] = useState<InventoryRecord[] | null>(null);
   const [firestoreCoupons, setFirestoreCoupons] = useState<Coupon[] | null>(null);
   const [firestoreReviews, setFirestoreReviews] = useState<Review[] | null>(null);
+  const firestoreProductsRef = useRef<Product[] | null>(null);
+  const seededOnceRef = useRef(false);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(() => {
     try {
       const saved = localStorage.getItem('sc_store_settings_v1');
@@ -248,6 +250,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     const unsubProducts = subscribeProducts(
       (items) => {
+        firestoreProductsRef.current = items;
         setFirestoreProducts(items);
         setCatalogLoading(false);
       },
@@ -322,8 +325,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setCustomerProfile(profile);
           setIsAdmin(adminFlag);
 
-          // Auto-seed catalog to Firestore on first admin sign-in if empty
-          if (adminFlag && firestoreProducts !== null && firestoreProducts.length === 0) {
+          // Auto-seed catalog to Firestore on first admin sign-in if empty (once per session)
+          if (
+            adminFlag &&
+            !seededOnceRef.current &&
+            firestoreProductsRef.current !== null &&
+            firestoreProductsRef.current.length === 0
+          ) {
+            seededOnceRef.current = true;
             seedCatalogToFirestore().catch(() => {});
           }
 
@@ -367,7 +376,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     });
     return () => unsub();
-  }, [firestoreProducts]);
+  }, []);
 
   // Persist guest cart & wishlist locally
   useEffect(() => {
