@@ -1,13 +1,11 @@
 import React, { useState } from 'react';
 import { ArrowRight, Clock, Mail, MapPin, Phone } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { allowThrottledAction, isValidEmail, sanitizeExternalUrl } from '../lib/security';
 import { subscribeNewsletterEmail } from '../services/storeService';
 
 function safeExternalHref(raw?: string): string | null {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return null;
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `https://${trimmed}`;
+  return sanitizeExternalUrl(raw);
 }
 
 export const Footer: React.FC = () => {
@@ -17,8 +15,12 @@ export const Footer: React.FC = () => {
 
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email.trim() || !email.includes('@')) {
+    if (!isValidEmail(email)) {
       pushToast('Enter a valid email', 'Please check your email address.', 'error');
+      return;
+    }
+    if (!allowThrottledAction('newsletter_footer', 4000)) {
+      pushToast('Please wait a moment', 'Your subscription request was just sent.', 'info');
       return;
     }
     setSubmitting(true);
