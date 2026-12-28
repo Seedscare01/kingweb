@@ -31,6 +31,11 @@ import { BotanicalImage } from '../components/BotanicalImage';
 import { useStore } from '../context/StoreContext';
 import { IMG } from '../data/seedCatalog';
 import {
+  sanitizeImageUrl,
+  validateImageUploadFile,
+  verifyImageMagicBytes,
+} from '../lib/security';
+import {
   adminDeleteCategory,
   adminDeleteCoupon,
   adminDeleteProduct,
@@ -310,28 +315,41 @@ export const AdminDashboardPage: React.FC = () => {
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !editingProduct) return;
+
+    const validation = validateImageUploadFile(file);
+    if (!validation.ok) {
+      pushToast('Invalid image file', validation.error, 'error');
+      return;
+    }
+
+    const magicValid = await verifyImageMagicBytes(file);
+    if (!magicValid) {
+      pushToast(
+        'Invalid image content',
+        'The uploaded file does not match a valid JPG, PNG, WebP, or GIF image.',
+        'error'
+      );
+      return;
+    }
+
     setUploadingImage(true);
     try {
       const url = await uploadProductImage(file, editingProduct.id || `prod-${Date.now()}`);
+      const safeUrl = sanitizeImageUrl(url);
+      if (!safeUrl) {
+        pushToast('Rejected image URL', 'Uploaded file returned an unsafe URL.', 'error');
+        return;
+      }
       setEditingProduct((prev) =>
-        prev ? { ...prev, images: [url, ...(prev.images || [])].slice(0, 8) } : prev
+        prev ? { ...prev, images: [safeUrl, ...(prev.images || [])].slice(0, 8) } : prev
       );
       pushToast('Image uploaded', 'Added to product gallery.');
     } catch {
-      // Fallback to local object preview URL if Storage bucket isn't enabled on Spark free tier
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === 'string' && reader.result.length < 950) {
-          setEditingProduct((prev) =>
-            prev ? { ...prev, images: [reader.result as string, ...(prev.images || [])].slice(0, 8) } : prev
-          );
-        }
-      };
-      reader.readAsDataURL(file);
       pushToast(
         'Free-tier tip',
-        'Paste a Cloudinary/image URL or choose a studio asset below so images stay under Firestore limits.',
+        'Direct Storage upload is not enabled on the Spark plan. Paste a secure https:// image URL or choose a studio asset below.',
         'info'
       );
     } finally {
@@ -342,8 +360,17 @@ export const AdminDashboardPage: React.FC = () => {
   const handleAddImageUrl = () => {
     const trimmed = customImageUrl.trim();
     if (!trimmed || !editingProduct) return;
+    const safeUrl = sanitizeImageUrl(trimmed);
+    if (!safeUrl) {
+      pushToast(
+        'Invalid image URL',
+        'Use a valid https:// image URL or a local studio asset path.',
+        'error'
+      );
+      return;
+    }
     setEditingProduct((prev) =>
-      prev ? { ...prev, images: [trimmed, ...(prev.images || [])].slice(0, 8) } : prev
+      prev ? { ...prev, images: [safeUrl, ...(prev.images || [])].slice(0, 8) } : prev
     );
     setCustomImageUrl('');
   };
