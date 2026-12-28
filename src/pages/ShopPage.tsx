@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Filter, Search, SlidersHorizontal, X } from 'lucide-react';
 import { ProductCard } from '../components/ProductCard';
 import { useStore } from '../context/StoreContext';
+import { useDebounce } from '../lib/useDebounce';
 
 type SortOption = 'featured' | 'price-asc' | 'price-desc' | 'rating' | 'newest';
 
@@ -13,6 +14,7 @@ export const ShopPage: React.FC<{ initialCategory?: string; initialQuery?: strin
 
   const [selectedCategory, setSelectedCategory] = useState<string>(initialCategory || 'All');
   const [searchQuery, setSearchQuery] = useState<string>(initialQuery || '');
+  const debouncedSearchQuery = useDebounce(searchQuery, 200);
   const [maxPrice, setMaxPrice] = useState<number>(3500);
   const [selectedPlantType, setSelectedPlantType] = useState<string>('All');
   const [selectedLight, setSelectedLight] = useState<string>('All');
@@ -45,7 +47,7 @@ export const ShopPage: React.FC<{ initialCategory?: string; initialQuery?: strin
   );
 
   const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const q = debouncedSearchQuery.trim().toLowerCase();
     const list = products.filter((p) => {
       if (selectedCategory !== 'All' && selectedCategory !== '') {
         const filterKey = selectedCategory.toLowerCase().trim();
@@ -122,11 +124,11 @@ export const ShopPage: React.FC<{ initialCategory?: string; initialQuery?: strin
     }
     return sorted;
   }, [
+    debouncedSearchQuery,
     inStockOnly,
     inventoryMap,
     maxPrice,
     products,
-    searchQuery,
     selectedCategory,
     selectedLight,
     selectedMaintenance,
