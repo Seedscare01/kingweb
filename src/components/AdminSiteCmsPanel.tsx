@@ -18,6 +18,11 @@ import { BotanicalImage } from './BotanicalImage';
 import { useStore } from '../context/StoreContext';
 import { DEFAULT_SITE_CONTENT } from '../data/defaultSiteContent';
 import { IMG } from '../data/seedCatalog';
+import {
+  sanitizeImageUrl,
+  validateImageUploadFile,
+  verifyImageMagicBytes,
+} from '../lib/security';
 import { uploadProductImage } from '../services/storeService';
 import {
   CareGuideIconKey,
@@ -77,11 +82,34 @@ const CmsImageField: React.FC<ImageFieldProps> = ({ label, value, onChange, slot
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    const validation = validateImageUploadFile(file);
+    if (!validation.ok) {
+      pushToast('Invalid image file', validation.error, 'error');
+      return;
+    }
+
+    const magicValid = await verifyImageMagicBytes(file);
+    if (!magicValid) {
+      pushToast(
+        'Invalid image content',
+        'The uploaded file does not match a valid JPG, PNG, WebP, or GIF image.',
+        'error'
+      );
+      return;
+    }
+
     setUploading(true);
     try {
       const url = await uploadProductImage(file, `cms-${slotKey}`);
-      onChange(url);
+      const safeUrl = sanitizeImageUrl(url);
+      if (!safeUrl) {
+        pushToast('Rejected image URL', 'Uploaded file returned an unsafe URL.', 'error');
+        return;
+      }
+      onChange(safeUrl);
       pushToast('Image uploaded', 'Updated image URL in draft.');
     } catch {
       pushToast(
@@ -113,7 +141,12 @@ const CmsImageField: React.FC<ImageFieldProps> = ({ label, value, onChange, slot
             <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#1E3F2E]/25 bg-white text-xs font-semibold text-[#1E3F2E] hover:bg-[#EFECE4] cursor-pointer whitespace-nowrap shrink-0">
               <Upload className="w-3.5 h-3.5" />
               <span>{uploading ? '...' : 'Upload'}</span>
-              <input type="file" accept="image/*" onChange={handleUpload} className="hidden" />
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/gif"
+                onChange={handleUpload}
+                className="hidden"
+              />
             </label>
           </div>
           <div className="flex flex-wrap gap-1.5">
