@@ -211,7 +211,26 @@ export const AccountPage: React.FC = () => {
       {tab === 'orders' && (
         <div className="space-y-4">
           {loadingOrders ? (
-            <p className="text-sm text-[#5C645C]">Loading your orders...</p>
+            <div className="space-y-4">
+              {Array.from({ length: 2 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="bg-white rounded-xl border border-[#282C28]/8 p-6 space-y-4 animate-pulse"
+                >
+                  <div className="flex justify-between items-center border-b border-[#282C28]/8 pb-4">
+                    <div className="space-y-2">
+                      <div className="h-3 w-32 bg-[#EFECE4] rounded" />
+                      <div className="h-4 w-48 bg-[#EFECE4] rounded" />
+                    </div>
+                    <div className="h-5 w-20 bg-[#EFECE4] rounded" />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="h-4 w-3/4 bg-[#EFECE4] rounded" />
+                    <div className="h-4 w-2/3 bg-[#EFECE4] rounded" />
+                  </div>
+                </div>
+              ))}
+            </div>
           ) : orders.length === 0 ? (
             <div className="bg-white rounded-2xl border border-[#282C28]/8 p-10 text-center space-y-3">
               <Package className="w-8 h-8 text-[#5C645C] mx-auto stroke-[1.5]" />
