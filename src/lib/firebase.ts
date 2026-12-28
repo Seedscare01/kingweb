@@ -3,6 +3,7 @@ import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { logger, withTimeout } from './security';
 
 const app = initializeApp(firebaseConfig);
 
@@ -24,17 +25,8 @@ export interface FirestoreErrorInfo {
   error: string;
   operationType: OperationType;
   path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
+  authenticated: boolean;
+  emailVerified: boolean;
 }
 
 export function handleFirestoreError(
@@ -42,33 +34,32 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  const safePath = path
+    ? path.replace(/[a-zA-Z0-9_-]{20,}/g, '[id]')
+    : null;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
     operationType,
-    path,
+    path: safePath,
+    authenticated: Boolean(auth.currentUser),
+    emailVerified: Boolean(auth.currentUser?.emailVerified),
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  logger.error('firestore_operation_failed', {
+    operationType: errInfo.operationType,
+    path: errInfo.path,
+    authenticated: errInfo.authenticated,
+    emailVerified: errInfo.emailVerified,
+    message: errInfo.error,
+  });
+  throw new Error(errInfo.error);
 }
 
 async function testConnection() {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await withTimeout(getDocFromServer(doc(db, 'test', 'connection')), 8000, 'Firestore health check');
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      logger.warn('firestore_offline_detected');
     }
   }
 }
