@@ -45,6 +45,18 @@ service cloud.firestore {
       );
     }
 
+    function isSafeUrl(url) {
+      return url is string && (
+        url.matches('^https?://.*') ||
+        url.matches('^/src/assets/.*') ||
+        url.matches('^\\./assets/.*')
+      );
+    }
+
+    function isValidEmailFormat(email) {
+      return email is string && email.size() >= 5 && email.size() <= 180 && email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$');
+    }
+
     // -------------------------------------------------------------------------
     // Entity Validation Blueprints
     // -------------------------------------------------------------------------
@@ -72,7 +84,7 @@ service cloud.firestore {
       && (!('badge' in data) || (data.badge is string && data.badge.size() <= 32))
       && (!('shortDescription' in data) || (data.shortDescription is string && data.shortDescription.size() <= 280))
       && (!('description' in data) || (data.description is string && data.description.size() <= 3000))
-      && data.images is list && data.images.size() >= 1 && data.images.size() <= 8 && data.images[0] is string && data.images[0].size() <= 1000
+      && data.images is list && data.images.size() >= 1 && data.images.size() <= 8 && isSafeUrl(data.images[0]) && data.images[0].size() <= 1000
       && (!('lightRequirement' in data) || (data.lightRequirement is string && data.lightRequirement in ['Bright Indirect', 'Direct Sun', 'Low Light', 'N/A']))
       && (!('maintenanceLevel' in data) || (data.maintenanceLevel is string && data.maintenanceLevel in ['Easy', 'Moderate', 'Expert', 'Zero Care']))
       && (!('potMaterial' in data) || (data.potMaterial is string && data.potMaterial.size() <= 64))
@@ -95,7 +107,7 @@ service cloud.firestore {
       && data.name is string && data.name.size() >= 2 && data.name.size() <= 64
       && data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$')
       && data.description is string && data.description.size() <= 240
-      && data.image is string && data.image.size() <= 500
+      && isSafeUrl(data.image) && data.image.size() <= 500
       && data.displayOrder is int && data.displayOrder >= 0 && data.displayOrder <= 100
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
@@ -153,13 +165,20 @@ service cloud.firestore {
       && (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 120))
       && data.paymentStatus is string && data.paymentStatus in ['paid', 'pending_cod', 'refunded']
       && data.items is list && data.items.size() >= 1 && data.items.size() <= 30 && data.items[0] is map
-      && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 5000000
-      && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= 5000000
+      && data.subtotal is number && data.subtotal > 0 && data.subtotal <= 5000000
+      && data.discountAmount is number && data.discountAmount >= 0 && data.discountAmount <= data.subtotal
       && (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 40))
       && data.shippingCost is number && data.shippingCost >= 0 && data.shippingCost <= 50000
       && (!('gstRate' in data) || (data.gstRate is number && data.gstRate >= 0 && data.gstRate <= 28))
       && data.taxAmount is number && data.taxAmount >= 0 && data.taxAmount <= 1000000
       && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 6000000
+      && data.totalAmount >= (data.subtotal - data.discountAmount + data.shippingCost + data.taxAmount - 2)
+      && data.totalAmount <= (data.subtotal - data.discountAmount + data.shippingCost + data.taxAmount + 2)
+      && (
+        (data.paymentMethod == 'cod' && data.paymentStatus == 'pending_cod') ||
+        (data.paymentStatus == 'paid' && data.transactionId is string && data.transactionId.size() >= 6) ||
+        data.paymentStatus == 'refunded'
+      )
       && data.status is string && data.status in ['confirmed', 'packed', 'shipped', 'delivered', 'cancelled']
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
@@ -262,7 +281,7 @@ service cloud.firestore {
     function isValidNewsletter(data) {
       return data.keys().hasAll(['email', 'subscribedAt'])
       && data.keys().hasOnly(['email', 'subscribedAt'])
-      && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+      && isValidEmailFormat(data.email)
       && data.subscribedAt is timestamp;
     }
 
@@ -273,12 +292,13 @@ service cloud.firestore {
         'newsletter', 'about', 'careGuide', 'policies', 'footer', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'brand', 'announcement', 'contact', 'social', 'whatsapp',
+        'brand', 'headerNav', 'announcement', 'contact', 'social', 'whatsapp',
         'hero', 'sections', 'promo', 'whyChooseUs', 'stylingInspiration',
         'newsletter', 'about', 'careGuide', 'policies', 'footer', 'updatedAt'
       ])
       && data.brand is map
       && data.brand.name is string && data.brand.name.size() >= 1 && data.brand.name.size() <= 80
+      && (!('headerNav' in data) || (data.headerNav is list && data.headerNav.size() <= 8 && (data.headerNav.size() == 0 || data.headerNav[0] is map)))
       && data.announcement is map
       && data.announcement.enabled is bool
       && data.announcement.text is string && data.announcement.text.size() <= 240
@@ -355,7 +375,7 @@ service cloud.firestore {
         && incoming().uid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
-      allow update: if isSignedIn() && isValidId(customerId) && isValidCustomer(incoming()) && (
+      allow update: if isVerifiedUser() && isValidId(customerId) && isValidCustomer(incoming()) && (
         isAdmin() ||
         (
           isOwner(customerId)
@@ -484,7 +504,8 @@ service cloud.firestore {
           && incoming().reorderThreshold == existing().reorderThreshold
           && incoming().warehouseLocation == existing().warehouseLocation
           && incoming().stockCount >= 0
-          && incoming().stockCount <= existing().stockCount
+          && incoming().stockCount < existing().stockCount
+          && incoming().stockCount >= existing().stockCount - 10
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['stockCount', 'updatedAt'])
         )
