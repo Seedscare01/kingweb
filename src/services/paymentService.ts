@@ -1,4 +1,8 @@
+import { createCircuitBreaker, withTimeout } from '../lib/security';
 import { PaymentGateway, StoreSettings } from '../types/store';
+
+const razorpayBreaker = createCircuitBreaker(3, 30000);
+const ALLOWED_PAYMENT_SCRIPTS = new Set(['https://checkout.razorpay.com/v1/checkout.js']);
 
 export interface PaymentRequestPayload {
   orderNumber: string;
@@ -29,7 +33,10 @@ declare global {
 }
 
 function loadExternalScript(src: string): Promise<boolean> {
-  return new Promise((resolve) => {
+  if (!ALLOWED_PAYMENT_SCRIPTS.has(src)) {
+    return Promise.resolve(false);
+  }
+  const loader = new Promise<boolean>((resolve) => {
     const existing = document.querySelector(`script[src="${src}"]`);
     if (existing) {
       resolve(true);
@@ -38,10 +45,12 @@ function loadExternalScript(src: string): Promise<boolean> {
     const script = document.createElement('script');
     script.src = src;
     script.async = true;
+    script.crossOrigin = 'anonymous';
     script.onload = () => resolve(true);
     script.onerror = () => resolve(false);
     document.body.appendChild(script);
   });
+  return withTimeout(loader, 8000, 'Payment SDK load').catch(() => false);
 }
 
 export function getResolvedRazorpayKey(settings: StoreSettings): string {
@@ -69,10 +78,16 @@ export async function launchRazorpaySdkIfConfigured(
     return null;
   }
 
-  const loaded = await loadExternalScript('https://checkout.razorpay.com/v1/checkout.js');
-  if (!loaded || !window.Razorpay) {
+  if (!razorpayBreaker.canAttempt()) {
     return null;
   }
+
+  const loaded = await loadExternalScript('https://checkout.razorpay.com/v1/checkout.js');
+  if (!loaded || !window.Razorpay) {
+    razorpayBreaker.recordFailure();
+    return null;
+  }
+  razorpayBreaker.recordSuccess();
 
   return new Promise<PaymentResult>((resolve) => {
     const rzp = new window.Razorpay!({
