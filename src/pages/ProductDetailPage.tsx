@@ -17,7 +17,8 @@ import {
 import { BotanicalImage } from '../components/BotanicalImage';
 import { ProductCard } from '../components/ProductCard';
 import { useStore } from '../context/StoreContext';
-import { submitProductReview } from '../services/storeService';
+import { allowThrottledAction } from '../lib/security';
+import { fetchUserOrders, submitProductReview } from '../services/storeService';
 
 export const ProductDetailPage: React.FC<{ slug: string }> = ({ slug }) => {
   const {
@@ -98,17 +99,32 @@ export const ProductDetailPage: React.FC<{ slug: string }> = ({ slug }) => {
       pushToast('Complete your review', 'Please add a short headline and comment.', 'error');
       return;
     }
+    if (!allowThrottledAction('review_submit', 4000)) {
+      pushToast('Please wait', 'Your review is already being submitted.', 'info');
+      return;
+    }
     setSubmittingReview(true);
     try {
+      let hasPurchased = false;
+      try {
+        const userOrders = await fetchUserOrders(user.uid);
+        hasPurchased = userOrders.some(
+          (o) =>
+            o.status !== 'cancelled' &&
+            o.items.some((item) => item.productId === product.id)
+        );
+      } catch {
+        hasPurchased = false;
+      }
       await submitProductReview({
         productId: product.id,
         userId: user.uid,
-        authorName: user.displayName || user.email?.split('@')[0] || 'Verified Buyer',
+        authorName: user.displayName || user.email?.split('@')[0] || 'Customer',
         authorLocation: 'India',
         rating: revRating,
         title: revTitle.trim(),
         comment: revComment.trim(),
-        verifiedPurchase: true,
+        verifiedPurchase: hasPurchased,
       });
       setRevTitle('');
       setRevComment('');
