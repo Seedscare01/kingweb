@@ -4,9 +4,11 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -22,6 +24,13 @@ import {
   SEED_REVIEWS,
 } from '../data/seedCatalog';
 import { db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
+import {
+  sanitizeExternalUrl,
+  sanitizeImageUrl,
+  validateImageUploadFile,
+  verifyImageMagicBytes,
+  withTimeout,
+} from '../lib/security';
 import { DEFAULT_SITE_CONTENT, mergeSiteContent } from '../data/defaultSiteContent';
 import {
   CartItem,
@@ -179,10 +188,10 @@ export async function adminSaveSiteContent(content: SiteContent): Promise<void> 
     },
     social: {
       instagramHandle: clampStr(merged.social.instagramHandle, 80),
-      instagramUrl: clampStr(merged.social.instagramUrl, 240),
-      facebookUrl: clampStr(merged.social.facebookUrl, 240),
-      youtubeUrl: clampStr(merged.social.youtubeUrl, 240),
-      pinterestUrl: clampStr(merged.social.pinterestUrl, 240),
+      instagramUrl: sanitizeExternalUrl(merged.social.instagramUrl) || '',
+      facebookUrl: sanitizeExternalUrl(merged.social.facebookUrl) || '',
+      youtubeUrl: sanitizeExternalUrl(merged.social.youtubeUrl) || '',
+      pinterestUrl: sanitizeExternalUrl(merged.social.pinterestUrl) || '',
     },
     whatsapp: {
       enabled: Boolean(merged.whatsapp.enabled),
@@ -315,10 +324,22 @@ export function sanitizeSlug(raw: string): string {
 // Storage Image Upload (with graceful fallback for unconfigured Storage rules)
 // -----------------------------------------------------------------------------
 export async function uploadProductImage(file: File, productId: string): Promise<string> {
+  const check = validateImageUploadFile(file);
+  if (!check.ok) {
+    throw new Error(check.error);
+  }
+  const magicOk = await verifyImageMagicBytes(file);
+  if (!magicOk) {
+    throw new Error('File contents do not match a valid JPG, PNG, WebP, or GIF image.');
+  }
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 60);
   const storageRef = ref(storage, `products/${sanitizeId(productId)}/${Date.now()}_${safeName}`);
-  await uploadBytes(storageRef, file);
-  return getDownloadURL(storageRef);
+  await withTimeout(
+    uploadBytes(storageRef, file, { contentType: file.type }),
+    15000,
+    'Image upload'
+  );
+  return withTimeout(getDownloadURL(storageRef), 8000, 'Image URL lookup');
 }
 
 // -----------------------------------------------------------------------------
@@ -330,7 +351,7 @@ export function subscribeProducts(
 ) {
   const path = 'products';
   return onSnapshot(
-    collection(db, path),
+    query(collection(db, path), limit(100)),
     (snap) => {
       const items = snap.docs.map((d) => d.data() as Product);
       onData(items);
@@ -349,7 +370,7 @@ export function subscribeProducts(
 export function subscribeCategories(onData: (items: Category[]) => void) {
   const path = 'categories';
   return onSnapshot(
-    query(collection(db, path), orderBy('displayOrder', 'asc')),
+    query(collection(db, path), orderBy('displayOrder', 'asc'), limit(50)),
     (snap) => {
       const items = snap.docs.map((d) => d.data() as Category);
       onData(items);
@@ -367,7 +388,7 @@ export function subscribeCategories(onData: (items: Category[]) => void) {
 export function subscribeInventory(onData: (items: InventoryRecord[]) => void) {
   const path = 'inventory';
   return onSnapshot(
-    collection(db, path),
+    query(collection(db, path), limit(150)),
     (snap) => {
       onData(snap.docs.map((d) => d.data() as InventoryRecord));
     },
@@ -384,7 +405,7 @@ export function subscribeInventory(onData: (items: InventoryRecord[]) => void) {
 export function subscribeApprovedReviews(onData: (items: Review[]) => void) {
   const path = 'reviews';
   return onSnapshot(
-    query(collection(db, path), where('status', '==', 'approved')),
+    query(collection(db, path), where('status', '==', 'approved'), limit(100)),
     (snap) => {
       onData(snap.docs.map((d) => d.data() as Review));
     },
@@ -401,7 +422,7 @@ export function subscribeApprovedReviews(onData: (items: Review[]) => void) {
 export function subscribeActiveCoupons(onData: (items: Coupon[]) => void) {
   const path = 'coupons';
   return onSnapshot(
-    query(collection(db, path), where('active', '==', true)),
+    query(collection(db, path), where('active', '==', true), limit(50)),
     (snap) => {
       onData(snap.docs.map((d) => d.data() as Coupon));
     },
@@ -559,55 +580,84 @@ export async function saveUserWishlist(uid: string, productIds: string[]): Promi
 // -----------------------------------------------------------------------------
 // Orders & Checkout
 // -----------------------------------------------------------------------------
-export async function placeOrder(orderInput: Omit<Order, 'id' | 'createdAt' | 'updatedAt'>): Promise<Order> {
-  const orderId = sanitizeId(`ord-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+export async function placeOrder(
+  orderInput: Omit<Order, 'id' | 'createdAt' | 'updatedAt'>,
+  idempotencyKey?: string
+): Promise<Order> {
+  const orderId = sanitizeId(
+    idempotencyKey || `ord-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+  );
   const path = `orders/${orderId}`;
+  const orderRef = doc(db, 'orders', orderId);
+
+  // Idempotency check: prevent duplicate order writes on retries or double-clicks
+  try {
+    const existingSnap = await withTimeout(getDoc(orderRef), 8000, 'Order lookup');
+    if (existingSnap.exists()) {
+      return existingSnap.data() as Order;
+    }
+  } catch {
+    // Proceed to transactional create if lookup fails (create rule enforces ownership)
+  }
+
+  const safeItems = orderInput.items.slice(0, 30);
   const payload: Order = {
     ...orderInput,
     id: orderId,
     couponCode: (orderInput.couponCode || '').slice(0, 40),
-    items: orderInput.items.slice(0, 30),
+    items: safeItems,
     status: 'confirmed',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
 
   try {
-    await setDoc(doc(db, 'orders', orderId), payload);
+    await withTimeout(setDoc(orderRef, payload), 10000, 'Order creation');
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 
-  // Safely decrement inventory if records exist in Firestore
-  for (const item of orderInput.items) {
-    try {
-      const invRef = doc(db, 'inventory', item.productId);
-      const invSnap = await getDoc(invRef);
-      if (invSnap.exists()) {
-        const current = invSnap.data() as InventoryRecord;
-        const nextStock = Math.max(0, current.stockCount - item.quantity);
-        await updateDoc(invRef, {
-          stockCount: nextStock,
-          updatedAt: serverTimestamp(),
+  // Transactionally decrement inventory per item (capped per security rules)
+  await Promise.all(
+    safeItems.map(async (item) => {
+      try {
+        const invRef = doc(db, 'inventory', item.productId);
+        await runTransaction(db, async (tx) => {
+          const invSnap = await tx.get(invRef);
+          if (!invSnap.exists()) return;
+          const current = invSnap.data() as InventoryRecord;
+          const decrement = Math.max(1, Math.min(10, Math.round(item.quantity)));
+          if (current.stockCount <= 0) return;
+          const nextStock = Math.max(0, current.stockCount - decrement);
+          if (nextStock < current.stockCount) {
+            tx.update(invRef, {
+              stockCount: nextStock,
+              updatedAt: serverTimestamp(),
+            });
+          }
         });
+      } catch {
+        // Non-fatal if catalog inventory hasn't been seeded yet
       }
-    } catch {
-      // Non-fatal if catalog inventory hasn't been seeded yet
-    }
-  }
+    })
+  );
 
   // Increment coupon usage count if applied and exists in Firestore
   if (orderInput.couponCode) {
     try {
       const couponSnap = await getDocs(
-        query(collection(db, 'coupons'), where('code', '==', orderInput.couponCode))
+        query(collection(db, 'coupons'), where('code', '==', orderInput.couponCode), limit(1))
       );
       if (!couponSnap.empty) {
         const cDoc = couponSnap.docs[0];
-        const cData = cDoc.data() as Coupon;
-        await updateDoc(cDoc.ref, {
-          usageCount: (cData.usageCount || 0) + 1,
-          updatedAt: serverTimestamp(),
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(cDoc.ref);
+          if (!snap.exists()) return;
+          const cData = snap.data() as Coupon;
+          tx.update(cDoc.ref, {
+            usageCount: (cData.usageCount || 0) + 1,
+            updatedAt: serverTimestamp(),
+          });
         });
       }
     } catch {
@@ -621,7 +671,11 @@ export async function placeOrder(orderInput: Omit<Order, 'id' | 'createdAt' | 'u
 export async function fetchUserOrders(uid: string): Promise<Order[]> {
   const path = 'orders';
   try {
-    const snap = await getDocs(query(collection(db, path), where('userId', '==', uid)));
+    const snap = await withTimeout(
+      getDocs(query(collection(db, path), where('userId', '==', uid), limit(50))),
+      10000,
+      'User orders fetch'
+    );
     return snap.docs.map((d) => d.data() as Order);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -772,7 +826,10 @@ export async function adminUpsertProduct(product: Product, isNew: boolean): Prom
     badge: (product.badge || '').slice(0, 32),
     shortDescription: (product.shortDescription || '').slice(0, 280),
     description: (product.description || '').slice(0, 3000),
-    images: product.images.slice(0, 8),
+    images: product.images
+      .map((u) => sanitizeImageUrl(u))
+      .filter((u): u is string => Boolean(u))
+      .slice(0, 8),
     stockCount: Math.max(0, Math.round(product.stockCount)),
     inStock: product.stockCount > 0 && product.inStock,
     createdAt: isNew ? serverTimestamp() : product.createdAt || serverTimestamp(),
@@ -818,7 +875,7 @@ export async function adminUpsertCategory(cat: Category, isNew: boolean): Promis
     slug: sanitizeSlug(cat.slug || cat.name),
     name: cat.name.trim().slice(0, 64),
     description: cat.description.trim().slice(0, 240),
-    image: cat.image.trim().slice(0, 500),
+    image: sanitizeImageUrl(cat.image) || '',
     displayOrder: Math.max(0, Math.round(cat.displayOrder)),
     createdAt: isNew ? serverTimestamp() : cat.createdAt || serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -871,7 +928,11 @@ export async function adminUpdateInventory(inv: InventoryRecord): Promise<void> 
 export async function adminFetchAllOrders(): Promise<Order[]> {
   const path = 'orders';
   try {
-    const snap = await getDocs(collection(db, path));
+    const snap = await withTimeout(
+      getDocs(query(collection(db, path), limit(200))),
+      10000,
+      'Admin orders fetch'
+    );
     return snap.docs.map((d) => d.data() as Order);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -893,7 +954,11 @@ export async function adminUpdateOrderStatus(orderId: string, status: OrderStatu
 export async function adminFetchAllCustomers(): Promise<Customer[]> {
   const path = 'customers';
   try {
-    const snap = await getDocs(collection(db, path));
+    const snap = await withTimeout(
+      getDocs(query(collection(db, path), limit(200))),
+      10000,
+      'Admin customers fetch'
+    );
     return snap.docs.map((d) => d.data() as Customer);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -903,7 +968,11 @@ export async function adminFetchAllCustomers(): Promise<Customer[]> {
 export async function adminFetchAllCoupons(): Promise<Coupon[]> {
   const path = 'coupons';
   try {
-    const snap = await getDocs(collection(db, path));
+    const snap = await withTimeout(
+      getDocs(query(collection(db, path), limit(100))),
+      10000,
+      'Admin coupons fetch'
+    );
     return snap.docs.map((d) => d.data() as Coupon);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -948,7 +1017,11 @@ export async function adminDeleteCoupon(couponId: string): Promise<void> {
 export async function adminFetchAllReviews(): Promise<Review[]> {
   const path = 'reviews';
   try {
-    const snap = await getDocs(collection(db, path));
+    const snap = await withTimeout(
+      getDocs(query(collection(db, path), limit(200))),
+      10000,
+      'Admin reviews fetch'
+    );
     return snap.docs.map((d) => d.data() as Review);
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
