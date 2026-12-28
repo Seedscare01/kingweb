@@ -14,6 +14,7 @@ import {
 import { BotanicalImage } from '../components/BotanicalImage';
 import { ProductCard } from '../components/ProductCard';
 import { useStore } from '../context/StoreContext';
+import { allowThrottledAction, isValidEmail } from '../lib/security';
 import { subscribeNewsletterEmail } from '../services/storeService';
 import { PillarIconKey } from '../types/store';
 
@@ -55,8 +56,12 @@ export const HomePage: React.FC = () => {
 
   const handleNewsletter = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newsletterEmail.trim() || !newsletterEmail.includes('@')) {
+    if (!isValidEmail(newsletterEmail)) {
       pushToast('Enter a valid email', 'Please check your email address.', 'error');
+      return;
+    }
+    if (!allowThrottledAction('newsletter_home', 4000)) {
+      pushToast('Please wait a moment', 'Your subscription request was just sent.', 'info');
       return;
     }
     setSubmittingNews(true);
@@ -291,7 +296,7 @@ export const HomePage: React.FC = () => {
               </button>
             </div>
           </div>
-          <div className="lg:col-span-6 min-h-[280px] lg:min-h-[420px]">
+          <div className="lg:col-span-6 aspect-[4/3] lg:aspect-auto min-h-[280px] lg:min-h-[420px] bg-[#163022]">
             <BotanicalImage
               src={promo.image}
               alt={promo.headline}
