@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   CreditCard,
@@ -10,6 +10,13 @@ import {
 } from 'lucide-react';
 import { BotanicalImage } from '../components/BotanicalImage';
 import { useStore } from '../context/StoreContext';
+import {
+  allowThrottledAction,
+  generateIdempotencyKey,
+  isValidEmail,
+  isValidPhone,
+  isValidPostalCode,
+} from '../lib/security';
 import {
   createSimulatedPrepaidResult,
   getResolvedPhonePeMerchantId,
@@ -52,6 +59,7 @@ export const CheckoutPage: React.FC = () => {
   const [paymentGateway, setPaymentGateway] = useState<PaymentGateway>('razorpay');
   const [placing, setPlacing] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
+  const idempotencyKeyRef = useRef<string>(generateIdempotencyKey('ord'));
 
   // Interactive Sandbox Prepaid Modal State
   const [sandboxModal, setSandboxModal] = useState<{
@@ -105,28 +113,31 @@ export const CheckoutPage: React.FC = () => {
     if (!user) return;
     setPlacing(true);
     try {
-      const created = await placeOrder({
-        orderNumber,
-        userId: user.uid,
-        customerName: fullName.trim().slice(0, 120),
-        customerEmail: (email || user.email || '').trim().slice(0, 180),
-        customerPhone: phone.trim().slice(0, 24),
-        shippingAddress: addressObj,
-        deliveryOption,
-        paymentMethod: gateway,
-        paymentGateway: gateway,
-        transactionId: transactionId || '',
-        paymentStatus,
-        items: cart,
-        subtotal: cartSubtotal,
-        discountAmount,
-        couponCode: appliedCoupon?.code || '',
-        shippingCost,
-        gstRate: effectiveGstRate,
-        taxAmount,
-        totalAmount,
-        status: 'confirmed',
-      });
+      const created = await placeOrder(
+        {
+          orderNumber,
+          userId: user.uid,
+          customerName: fullName.trim().slice(0, 120),
+          customerEmail: (email || user.email || '').trim().slice(0, 180),
+          customerPhone: phone.trim().slice(0, 24),
+          shippingAddress: addressObj,
+          deliveryOption,
+          paymentMethod: gateway,
+          paymentGateway: gateway,
+          transactionId: transactionId || '',
+          paymentStatus,
+          items: cart,
+          subtotal: cartSubtotal,
+          discountAmount,
+          couponCode: appliedCoupon?.code || '',
+          shippingCost,
+          gstRate: effectiveGstRate,
+          taxAmount,
+          totalAmount,
+          status: 'confirmed',
+        },
+        idempotencyKeyRef.current
+      );
 
       if (saveAddress) {
         const existingAddresses = customerProfile?.addresses || [];
@@ -144,6 +155,7 @@ export const CheckoutPage: React.FC = () => {
         }
       }
 
+      idempotencyKeyRef.current = generateIdempotencyKey('ord');
       clearCart();
       setSandboxModal(null);
       setConfirmedOrder(created);
@@ -274,6 +286,22 @@ export const CheckoutPage: React.FC = () => {
       !postalCode.trim()
     ) {
       pushToast('Missing shipping fields', 'Please complete all required delivery details.', 'error');
+      return;
+    }
+    if (!isValidEmail(email || user.email || '')) {
+      pushToast('Invalid email address', 'Please enter a valid email for your receipt.', 'error');
+      return;
+    }
+    if (!isValidPhone(phone)) {
+      pushToast('Invalid phone number', 'Please enter a valid 7–15 digit phone number.', 'error');
+      return;
+    }
+    if (!isValidPostalCode(postalCode)) {
+      pushToast('Invalid PIN code', 'Please check your delivery postal code.', 'error');
+      return;
+    }
+    if (!allowThrottledAction('checkout_submit', 2500)) {
+      pushToast('Processing order', 'Please wait a moment before submitting again.', 'info');
       return;
     }
 
