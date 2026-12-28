@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Search, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { useDebounce } from '../lib/useDebounce';
 import { BotanicalImage } from './BotanicalImage';
 
 export const SearchOverlay: React.FC = () => {
   const { isSearchOpen, setIsSearchOpen, products, categories, navigate } = useStore();
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebounce(query, 180);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -25,7 +27,7 @@ export const SearchOverlay: React.FC = () => {
   }, [isSearchOpen, setIsSearchOpen]);
 
   const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = debouncedQuery.trim().toLowerCase();
     if (!q) return products.slice(0, 4);
     return products
       .filter(
@@ -37,7 +39,7 @@ export const SearchOverlay: React.FC = () => {
           p.shortDescription.toLowerCase().includes(q)
       )
       .slice(0, 6);
-  }, [products, query]);
+  }, [debouncedQuery, products]);
 
   if (!isSearchOpen) return null;
 
