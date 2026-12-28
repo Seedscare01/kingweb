@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Sprout } from 'lucide-react';
+import { sanitizeImageUrl } from '../lib/security';
 
 interface BotanicalImageProps {
   src?: string;
@@ -10,16 +11,14 @@ interface BotanicalImageProps {
 }
 
 function resolveAssetUrl(src?: string): string | undefined {
-  if (!src) return undefined;
-  const trimmed = src.trim();
-  if (!trimmed) return undefined;
-  if (/^(https?:|data:|blob:)/i.test(trimmed)) return trimmed;
-  if (trimmed.startsWith('/src/assets/')) {
+  const safe = sanitizeImageUrl(src);
+  if (!safe) return undefined;
+  if (safe.startsWith('/src/assets/')) {
     const base = import.meta.env.BASE_URL || './';
     const cleanBase = base.endsWith('/') ? base : `${base}/`;
-    return `${cleanBase}${trimmed.replace(/^\/+/, '')}`;
+    return `${cleanBase}${safe.replace(/^\/+/, '')}`;
   }
-  return trimmed;
+  return safe;
 }
 
 export const BotanicalImage: React.FC<BotanicalImageProps> = ({
@@ -31,10 +30,12 @@ export const BotanicalImage: React.FC<BotanicalImageProps> = ({
 }) => {
   const resolvedSrc = resolveAssetUrl(src);
   const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(priority);
 
   useEffect(() => {
     setFailed(false);
-  }, [resolvedSrc]);
+    setLoaded(priority);
+  }, [priority, resolvedSrc]);
 
   if (!resolvedSrc || failed) {
     return (
@@ -57,8 +58,13 @@ export const BotanicalImage: React.FC<BotanicalImageProps> = ({
       alt={alt}
       referrerPolicy="no-referrer"
       loading={priority ? 'eager' : 'lazy'}
+      decoding="async"
+      fetchPriority={priority ? 'high' : 'auto'}
+      onLoad={() => setLoaded(true)}
       onError={() => setFailed(true)}
-      className={`${aspectClass} ${className}`}
+      className={`${aspectClass} ${className} transition-opacity duration-300 ${
+        loaded ? 'opacity-100' : 'opacity-0'
+      }`}
     />
   );
 };
