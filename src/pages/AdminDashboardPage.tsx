@@ -89,6 +89,12 @@ export const AdminDashboardPage: React.FC = () => {
     products,
     categories,
     inventoryMap,
+    removeProductLocally,
+    restoreProductLocally,
+    removeCategoryLocally,
+    restoreCategoryLocally,
+    removeCouponLocally,
+    removeReviewLocally,
     storeSettings,
     siteContent,
     persistStoreSettings,
@@ -103,6 +109,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [reviews, setReviews] = useState<Review[]>([]);
   const [loadingAdmin, setLoadingAdmin] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [deletingIds, setDeletingIds] = useState<Set<string>>(() => new Set());
 
   // Dedicated Product Editor State
   const [editingProduct, setEditingProduct] = useState<Partial<Product> | null>(null);
@@ -450,6 +457,91 @@ export const AdminDashboardPage: React.FC = () => {
       pushToast(isNew ? 'Category added' : 'Category updated', cat.name);
     } catch {
       pushToast('Failed to save category', undefined, 'error');
+    }
+  };
+
+  const setItemDeleting = (key: string, active: boolean) => {
+    setDeletingIds((prev) => {
+      const next = new Set(prev);
+      if (active) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
+
+  const handleDeleteProduct = async (product: Product) => {
+    const key = `product:${product.id}`;
+    if (deletingIds.has(key)) return;
+    setItemDeleting(key, true);
+    removeProductLocally(product.id);
+    try {
+      await adminDeleteProduct(product.id);
+      if (editingProduct?.id === product.id) setEditingProduct(null);
+      pushToast('Product deleted', product.name, 'info');
+    } catch (err) {
+      restoreProductLocally(product);
+      const detail = err instanceof Error ? err.message : 'Please try again.';
+      pushToast('Delete failed', detail, 'error');
+    } finally {
+      setItemDeleting(key, false);
+    }
+  };
+
+  const handleDeleteCategory = async (category: Category) => {
+    const key = `category:${category.id}`;
+    if (deletingIds.has(key)) return;
+    setItemDeleting(key, true);
+    removeCategoryLocally(category.id);
+    try {
+      await adminDeleteCategory(category.id);
+      if (editingCategory?.id === category.id) setEditingCategory(null);
+      pushToast('Category deleted', category.name, 'info');
+    } catch (err) {
+      restoreCategoryLocally(category);
+      const detail = err instanceof Error ? err.message : 'Please try again.';
+      pushToast('Delete failed', detail, 'error');
+    } finally {
+      setItemDeleting(key, false);
+    }
+  };
+
+  const handleDeleteCoupon = async (coupon: Coupon) => {
+    const key = `coupon:${coupon.id}`;
+    if (deletingIds.has(key)) return;
+    setItemDeleting(key, true);
+    const snapshot = coupons;
+    setCoupons((prev) => prev.filter((item) => item.id !== coupon.id));
+    removeCouponLocally(coupon.id);
+    try {
+      await adminDeleteCoupon(coupon.id);
+      if (editingCoupon?.id === coupon.id) setEditingCoupon(null);
+      pushToast('Coupon deleted', coupon.code, 'info');
+    } catch (err) {
+      setCoupons(snapshot);
+      const detail = err instanceof Error ? err.message : 'Please try again.';
+      pushToast('Delete failed', detail, 'error');
+    } finally {
+      setItemDeleting(key, false);
+    }
+  };
+
+  const handleDeleteReview = async (review: Review) => {
+    const key = `review:${review.id}`;
+    if (deletingIds.has(key)) return;
+    setItemDeleting(key, true);
+    const snapshot = reviews;
+    setReviews((prev) => prev.filter((item) => item.id !== review.id));
+    removeReviewLocally(review.id);
+    try {
+      await adminDeleteReview(review.id);
+      if (editingReview?.id === review.id) setEditingReview(null);
+      pushToast('Review deleted', review.title, 'info');
+    } catch (err) {
+      setReviews(snapshot);
+      const detail = err instanceof Error ? err.message : 'Please try again.';
+      pushToast('Delete failed', detail, 'error');
+    } finally {
+      setItemDeleting(key, false);
     }
   };
 
@@ -1254,55 +1346,71 @@ export const AdminDashboardPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#232723]/6">
-                    {products.map((p) => (
-                      <tr key={p.id} className="hover:bg-[#FAF8F4]/70">
-                        <td className="py-3 px-4">
-                          <div className="flex items-center gap-3">
-                            <div className="w-11 h-11 rounded-lg overflow-hidden bg-[#F2EDE4] shrink-0">
-                              <BotanicalImage src={p.images[0]} alt={p.name} className="w-full h-full object-cover" />
-                            </div>
-                            <div>
-                              <span className="font-semibold text-[#232723] block">{p.name}</span>
-                              <span className="text-[11px] text-[#5E665E]">{p.potMaterial}</span>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-3 px-4 text-[#5E665E]">{p.category}</td>
-                        <td className="py-3 px-4 tabular-nums">
-                          <span className="font-semibold text-[#232723]">
-                            ₹{p.price.toLocaleString('en-IN')}
-                          </span>
-                          {p.originalPrice && p.originalPrice > p.price && (
-                            <span className="ml-1.5 text-[#5E665E] line-through">
-                              ₹{p.originalPrice.toLocaleString('en-IN')}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 tabular-nums">
-                          {inventoryMap[p.id]?.stockCount ?? p.stockCount}
-                        </td>
-                        <td className="py-3 px-4 text-right space-x-3">
-                          <button
-                            type="button"
-                            onClick={() => openProductEditor(p)}
-                            className="text-[#1E3F2E] font-semibold hover:underline"
-                          >
-                            Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              adminDeleteProduct(p.id)
-                                .then(() => pushToast('Product deleted', p.name, 'info'))
-                                .catch(() => pushToast('Delete failed', undefined, 'error'))
-                            }
-                            className="text-[#C07452] font-semibold hover:underline"
-                          >
-                            Delete
-                          </button>
+                    {products.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-12 px-4 text-center text-[#5E665E]">
+                          <p className="font-medium text-[#232723]">No products found in Firestore.</p>
+                          <p className="text-xs mt-1">
+                            Click &ldquo;Add Product&rdquo; to create one or use &ldquo;Sync Seed Catalog&rdquo; in the top bar.
+                          </p>
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      products.map((p) => {
+                        const isDeleting = deletingIds.has(`product:${p.id}`);
+                        return (
+                          <tr
+                            key={p.id}
+                            className={`hover:bg-[#FAF8F4]/70 transition-opacity ${
+                              isDeleting ? 'opacity-50 pointer-events-none' : ''
+                            }`}
+                          >
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-3">
+                                <div className="w-11 h-11 rounded-lg overflow-hidden bg-[#F2EDE4] shrink-0">
+                                  <BotanicalImage src={p.images[0]} alt={p.name} className="w-full h-full object-cover" />
+                                </div>
+                                <div>
+                                  <span className="font-semibold text-[#232723] block">{p.name}</span>
+                                  <span className="text-[11px] text-[#5E665E]">{p.potMaterial}</span>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 text-[#5E665E]">{p.category}</td>
+                            <td className="py-3 px-4 tabular-nums">
+                              <span className="font-semibold text-[#232723]">
+                                ₹{p.price.toLocaleString('en-IN')}
+                              </span>
+                              {p.originalPrice && p.originalPrice > p.price && (
+                                <span className="ml-1.5 text-[#5E665E] line-through">
+                                  ₹{p.originalPrice.toLocaleString('en-IN')}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 tabular-nums">
+                              {inventoryMap[p.id]?.stockCount ?? p.stockCount}
+                            </td>
+                            <td className="py-3 px-4 text-right space-x-3">
+                              <button
+                                type="button"
+                                onClick={() => openProductEditor(p)}
+                                className="text-[#1E3F2E] font-semibold hover:underline"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={() => void handleDeleteProduct(p)}
+                                className="text-[#C07452] font-semibold hover:underline disabled:opacity-50"
+                              >
+                                {isDeleting ? 'Deleting...' : 'Delete'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -1812,40 +1920,48 @@ export const AdminDashboardPage: React.FC = () => {
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                {categories.map((c) => (
-                  <div
-                    key={c.id}
-                    className="bg-white rounded-xl border border-[#232723]/8 p-5 flex flex-col justify-between gap-4"
-                  >
-                    <div>
-                      <h3 className="font-display text-2xl font-semibold text-[#232723]">{c.name}</h3>
-                      <p className="text-xs text-[#5E665E] mt-1">{c.description}</p>
-                    </div>
-                    <div className="flex items-center justify-between text-xs pt-3 border-t border-[#232723]/8">
-                      <span className="text-[#5E665E] tabular-nums">Order #{c.displayOrder}</span>
-                      <div className="space-x-3">
-                        <button
-                          type="button"
-                          onClick={() => setEditingCategory(c)}
-                          className="text-[#1E3F2E] font-semibold"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            adminDeleteCategory(c.id)
-                              .then(() => pushToast('Category removed', c.name, 'info'))
-                              .catch(() => pushToast('Delete failed', undefined, 'error'))
-                          }
-                          className="text-[#C07452] font-semibold"
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
+                {categories.length === 0 ? (
+                  <div className="col-span-full bg-white rounded-xl border border-[#232723]/8 p-8 text-center text-xs text-[#5E665E]">
+                    No categories yet. Add a category or sync the seed catalog.
                   </div>
-                ))}
+                ) : (
+                  categories.map((c) => {
+                    const isDeleting = deletingIds.has(`category:${c.id}`);
+                    return (
+                      <div
+                        key={c.id}
+                        className={`bg-white rounded-xl border border-[#232723]/8 p-5 flex flex-col justify-between gap-4 transition-opacity ${
+                          isDeleting ? 'opacity-50 pointer-events-none' : ''
+                        }`}
+                      >
+                        <div>
+                          <h3 className="font-display text-2xl font-semibold text-[#232723]">{c.name}</h3>
+                          <p className="text-xs text-[#5E665E] mt-1">{c.description}</p>
+                        </div>
+                        <div className="flex items-center justify-between text-xs pt-3 border-t border-[#232723]/8">
+                          <span className="text-[#5E665E] tabular-nums">Order #{c.displayOrder}</span>
+                          <div className="space-x-3">
+                            <button
+                              type="button"
+                              onClick={() => setEditingCategory(c)}
+                              className="text-[#1E3F2E] font-semibold"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => void handleDeleteCategory(c)}
+                              className="text-[#C07452] font-semibold disabled:opacity-50"
+                            >
+                              {isDeleting ? 'Deleting...' : 'Delete'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}
@@ -2249,52 +2365,76 @@ export const AdminDashboardPage: React.FC = () => {
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {coupons.map((c) => (
-                  <div
-                    key={c.id}
-                    className="bg-white rounded-xl border border-[#232723]/8 p-5 space-y-3"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-sm font-semibold text-[#1E3F2E]">{c.code}</span>
-                      <span className="text-xs text-[#5E665E]">
-                        {c.active ? 'Active' : 'Paused'}
-                      </span>
-                    </div>
-                    <p className="text-xs text-[#5E665E]">{c.description}</p>
-                    <div className="flex items-center justify-between pt-2 border-t border-[#232723]/8 text-xs">
-                      <span className="tabular-nums text-[#232723] font-medium">
-                        {c.discountType === 'percentage'
-                          ? `${c.discountValue}% off`
-                          : `₹${c.discountValue} off`}{' '}
-                        · Used {c.usageCount}×
-                      </span>
-                      <div className="space-x-2">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            adminUpsertCoupon({ ...c, active: !c.active }, false)
-                              .then(() => loadAdminData())
-                              .catch(() => {})
-                          }
-                          className="text-[#1E3F2E] font-semibold"
-                        >
-                          {c.active ? 'Pause' : 'Activate'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            adminDeleteCoupon(c.id)
-                              .then(() => loadAdminData())
-                              .catch(() => {})
-                          }
-                          className="text-[#C07452]"
-                        >
-                          <Trash2 className="w-3.5 h-3.5 inline" />
-                        </button>
-                      </div>
-                    </div>
+                {coupons.length === 0 ? (
+                  <div className="col-span-full bg-white rounded-xl border border-[#232723]/8 p-8 text-center text-xs text-[#5E665E]">
+                    No coupons created yet.
                   </div>
-                ))}
+                ) : (
+                  coupons.map((c) => {
+                    const isDeleting = deletingIds.has(`coupon:${c.id}`);
+                    return (
+                      <div
+                        key={c.id}
+                        className={`bg-white rounded-xl border border-[#232723]/8 p-5 space-y-3 transition-opacity ${
+                          isDeleting ? 'opacity-50 pointer-events-none' : ''
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-mono text-sm font-semibold text-[#1E3F2E]">{c.code}</span>
+                          <span className="text-xs text-[#5E665E]">
+                            {c.active ? 'Active' : 'Paused'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#5E665E]">{c.description}</p>
+                        <div className="flex items-center justify-between pt-2 border-t border-[#232723]/8 text-xs">
+                          <span className="tabular-nums text-[#232723] font-medium">
+                            {c.discountType === 'percentage'
+                              ? `${c.discountValue}% off`
+                              : `₹${c.discountValue} off`}{' '}
+                            · Used {c.usageCount}×
+                          </span>
+                          <div className="space-x-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const nextActive = !c.active;
+                                setCoupons((prev) =>
+                                  prev.map((item) =>
+                                    item.id === c.id ? { ...item, active: nextActive } : item
+                                  )
+                                );
+                                adminUpsertCoupon({ ...c, active: nextActive }, false).catch((err) => {
+                                  setCoupons((prev) =>
+                                    prev.map((item) =>
+                                      item.id === c.id ? { ...item, active: c.active } : item
+                                    )
+                                  );
+                                  pushToast(
+                                    'Update failed',
+                                    err instanceof Error ? err.message : undefined,
+                                    'error'
+                                  );
+                                });
+                              }}
+                              className="text-[#1E3F2E] font-semibold"
+                            >
+                              {c.active ? 'Pause' : 'Activate'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              aria-label={`Delete coupon ${c.code}`}
+                              onClick={() => void handleDeleteCoupon(c)}
+                              className="text-[#C07452] disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 inline" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}
@@ -2477,64 +2617,100 @@ export const AdminDashboardPage: React.FC = () => {
               )}
 
               <div className="space-y-3">
-                {reviews.map((rev) => (
-                  <div
-                    key={rev.id}
-                    className="bg-white rounded-xl border border-[#232723]/8 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                  >
-                    <div className="space-y-1">
-                      <p className="text-xs text-[#5E665E]">
-                        {rev.authorName}
-                        {rev.authorLocation ? ` (${rev.authorLocation})` : ''} · {rev.rating}/5 stars ·
-                        Status: <strong>{rev.status}</strong>
-                      </p>
-                      <h3 className="text-sm font-semibold text-[#232723]">{rev.title}</h3>
-                      <p className="text-xs text-[#5E665E]">{rev.comment}</p>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setEditingReview(rev)}
-                        className="px-3 py-1.5 rounded border border-[#1E3F2E]/25 text-[#1E3F2E] text-xs font-semibold"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          adminUpdateReviewStatus(rev.id, 'approved')
-                            .then(() => loadAdminData())
-                            .catch(() => {})
-                        }
-                        className="px-3 py-1.5 rounded bg-[#1E3F2E] text-[#FAF8F4] text-xs font-semibold"
-                      >
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          adminUpdateReviewStatus(rev.id, 'rejected')
-                            .then(() => loadAdminData())
-                            .catch(() => {})
-                        }
-                        className="px-3 py-1.5 rounded border border-[#232723]/15 text-xs font-semibold"
-                      >
-                        Hide
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          adminDeleteReview(rev.id)
-                            .then(() => loadAdminData())
-                            .catch(() => {})
-                        }
-                        className="px-3 py-1.5 rounded text-[#C07452] text-xs font-semibold"
-                      >
-                        Delete
-                      </button>
-                    </div>
+                {reviews.length === 0 ? (
+                  <div className="bg-white rounded-xl border border-[#232723]/8 p-8 text-center text-xs text-[#5E665E]">
+                    No customer reviews found.
                   </div>
-                ))}
+                ) : (
+                  reviews.map((rev) => {
+                    const isDeleting = deletingIds.has(`review:${rev.id}`);
+                    return (
+                      <div
+                        key={rev.id}
+                        className={`bg-white rounded-xl border border-[#232723]/8 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-opacity ${
+                          isDeleting ? 'opacity-50 pointer-events-none' : ''
+                        }`}
+                      >
+                        <div className="space-y-1">
+                          <p className="text-xs text-[#5E665E]">
+                            {rev.authorName}
+                            {rev.authorLocation ? ` (${rev.authorLocation})` : ''} · {rev.rating}/5 stars ·
+                            Status: <strong>{rev.status}</strong>
+                          </p>
+                          <h3 className="text-sm font-semibold text-[#232723]">{rev.title}</h3>
+                          <p className="text-xs text-[#5E665E]">{rev.comment}</p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setEditingReview(rev)}
+                            className="px-3 py-1.5 rounded border border-[#1E3F2E]/25 text-[#1E3F2E] text-xs font-semibold"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviews((prev) =>
+                                prev.map((item) =>
+                                  item.id === rev.id ? { ...item, status: 'approved' } : item
+                                )
+                              );
+                              adminUpdateReviewStatus(rev.id, 'approved').catch((err) => {
+                                setReviews((prev) =>
+                                  prev.map((item) =>
+                                    item.id === rev.id ? { ...item, status: rev.status } : item
+                                  )
+                                );
+                                pushToast(
+                                  'Update failed',
+                                  err instanceof Error ? err.message : undefined,
+                                  'error'
+                                );
+                              });
+                            }}
+                            className="px-3 py-1.5 rounded bg-[#1E3F2E] text-[#FAF8F4] text-xs font-semibold"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReviews((prev) =>
+                                prev.map((item) =>
+                                  item.id === rev.id ? { ...item, status: 'rejected' } : item
+                                )
+                              );
+                              adminUpdateReviewStatus(rev.id, 'rejected').catch((err) => {
+                                setReviews((prev) =>
+                                  prev.map((item) =>
+                                    item.id === rev.id ? { ...item, status: rev.status } : item
+                                  )
+                                );
+                                pushToast(
+                                  'Update failed',
+                                  err instanceof Error ? err.message : undefined,
+                                  'error'
+                                );
+                              });
+                            }}
+                            className="px-3 py-1.5 rounded border border-[#232723]/15 text-xs font-semibold"
+                          >
+                            Hide
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => void handleDeleteReview(rev)}
+                            className="px-3 py-1.5 rounded text-[#C07452] text-xs font-semibold disabled:opacity-50"
+                          >
+                            {isDeleting ? 'Deleting...' : 'Delete'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}
