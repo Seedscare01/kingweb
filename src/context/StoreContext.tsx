@@ -1,12 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import {
-  SEED_CATEGORIES,
-  SEED_COUPONS,
-  SEED_INVENTORY,
-  SEED_PRODUCTS,
-  SEED_REVIEWS,
-} from '../data/seedCatalog';
 import { DEFAULT_SITE_CONTENT, mergeSiteContent } from '../data/defaultSiteContent';
 import { auth, googleAuthProvider } from '../lib/firebase';
 import {
@@ -18,7 +11,6 @@ import {
   fetchUserWishlist,
   saveUserCart,
   saveUserWishlist,
-  seedCatalogToFirestore,
   subscribeActiveCoupons,
   subscribeApprovedReviews,
   subscribeCategories,
@@ -58,6 +50,12 @@ interface StoreContextValue {
   coupons: Coupon[];
   reviews: Review[];
   catalogLoading: boolean;
+  removeProductLocally: (productId: string) => void;
+  restoreProductLocally: (product: Product) => void;
+  removeCategoryLocally: (categoryId: string) => void;
+  restoreCategoryLocally: (category: Category) => void;
+  removeCouponLocally: (couponId: string) => void;
+  removeReviewLocally: (reviewId: string) => void;
   storeSettings: StoreSettings;
   updateLocalStoreSettings: (patch: Partial<StoreSettings>) => void;
   persistStoreSettings: (next: StoreSettings) => Promise<void>;
@@ -166,8 +164,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [firestoreInventory, setFirestoreInventory] = useState<InventoryRecord[] | null>(null);
   const [firestoreCoupons, setFirestoreCoupons] = useState<Coupon[] | null>(null);
   const [firestoreReviews, setFirestoreReviews] = useState<Review[] | null>(null);
-  const firestoreProductsRef = useRef<Product[] | null>(null);
-  const seededOnceRef = useRef(false);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(() => {
     try {
       const saved = localStorage.getItem('sc_store_settings_v1');
@@ -250,16 +246,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     const unsubProducts = subscribeProducts(
       (items) => {
-        firestoreProductsRef.current = items;
         setFirestoreProducts(items);
         setCatalogLoading(false);
       },
-      () => setCatalogLoading(false)
+      () => {
+        setFirestoreProducts((prev) => prev ?? []);
+        setCatalogLoading(false);
+      }
     );
-    const unsubCats = subscribeCategories((items) => setFirestoreCategories(items));
-    const unsubInv = subscribeInventory((items) => setFirestoreInventory(items));
-    const unsubReviews = subscribeApprovedReviews((items) => setFirestoreReviews(items));
-    const unsubCoupons = subscribeActiveCoupons((items) => setFirestoreCoupons(items));
+    const unsubCats = subscribeCategories(
+      (items) => setFirestoreCategories(items),
+      () => setFirestoreCategories((prev) => prev ?? [])
+    );
+    const unsubInv = subscribeInventory(
+      (items) => setFirestoreInventory(items),
+      () => setFirestoreInventory((prev) => prev ?? [])
+    );
+    const unsubReviews = subscribeApprovedReviews(
+      (items) => setFirestoreReviews(items),
+      () => setFirestoreReviews((prev) => prev ?? [])
+    );
+    const unsubCoupons = subscribeActiveCoupons(
+      (items) => setFirestoreCoupons(items),
+      () => setFirestoreCoupons((prev) => prev ?? [])
+    );
     const unsubSettings = subscribeStoreSettings((remote) => {
       setStoreSettings(remote);
       try {
@@ -325,17 +335,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setCustomerProfile(profile);
           setIsAdmin(adminFlag);
 
-          // Auto-seed catalog to Firestore on first admin sign-in if empty (once per session)
-          if (
-            adminFlag &&
-            !seededOnceRef.current &&
-            firestoreProductsRef.current !== null &&
-            firestoreProductsRef.current.length === 0
-          ) {
-            seededOnceRef.current = true;
-            seedCatalogToFirestore().catch(() => {});
-          }
-
           // Merge guest cart with remote Firestore cart
           setCart((prevGuestCart) => {
             const merged = [...(remoteCart?.items || [])];
@@ -395,19 +394,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [wishlistIds]);
 
-  const products = useMemo(() => {
-    if (firestoreProducts && firestoreProducts.length > 0) return firestoreProducts;
-    return SEED_PRODUCTS;
-  }, [firestoreProducts]);
+  const products = useMemo(() => firestoreProducts ?? [], [firestoreProducts]);
 
-  const categories = useMemo(() => {
-    if (firestoreCategories && firestoreCategories.length > 0) return firestoreCategories;
-    return SEED_CATEGORIES;
-  }, [firestoreCategories]);
+  const categories = useMemo(() => firestoreCategories ?? [], [firestoreCategories]);
 
   const inventoryMap = useMemo(() => {
-    const source =
-      firestoreInventory && firestoreInventory.length > 0 ? firestoreInventory : SEED_INVENTORY;
+    const source = firestoreInventory ?? [];
     const map: Record<string, InventoryRecord> = {};
     for (const inv of source) {
       map[inv.productId] = inv;
@@ -415,15 +407,42 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return map;
   }, [firestoreInventory]);
 
-  const coupons = useMemo(() => {
-    if (firestoreCoupons && firestoreCoupons.length > 0) return firestoreCoupons;
-    return SEED_COUPONS;
-  }, [firestoreCoupons]);
+  const coupons = useMemo(() => firestoreCoupons ?? [], [firestoreCoupons]);
 
-  const reviews = useMemo(() => {
-    if (firestoreReviews && firestoreReviews.length > 0) return firestoreReviews;
-    return SEED_REVIEWS;
-  }, [firestoreReviews]);
+  const reviews = useMemo(() => firestoreReviews ?? [], [firestoreReviews]);
+
+  const removeProductLocally = useCallback((productId: string) => {
+    setFirestoreProducts((prev) => (prev ? prev.filter((p) => p.id !== productId) : prev));
+    setFirestoreInventory((prev) => (prev ? prev.filter((i) => i.productId !== productId) : prev));
+  }, []);
+
+  const restoreProductLocally = useCallback((product: Product) => {
+    setFirestoreProducts((prev) => {
+      if (!prev) return [product];
+      if (prev.some((p) => p.id === product.id)) return prev;
+      return [product, ...prev];
+    });
+  }, []);
+
+  const removeCategoryLocally = useCallback((categoryId: string) => {
+    setFirestoreCategories((prev) => (prev ? prev.filter((c) => c.id !== categoryId) : prev));
+  }, []);
+
+  const restoreCategoryLocally = useCallback((category: Category) => {
+    setFirestoreCategories((prev) => {
+      if (!prev) return [category];
+      if (prev.some((c) => c.id === category.id)) return prev;
+      return [...prev, category].sort((a, b) => a.displayOrder - b.displayOrder);
+    });
+  }, []);
+
+  const removeCouponLocally = useCallback((couponId: string) => {
+    setFirestoreCoupons((prev) => (prev ? prev.filter((c) => c.id !== couponId) : prev));
+  }, []);
+
+  const removeReviewLocally = useCallback((reviewId: string) => {
+    setFirestoreReviews((prev) => (prev ? prev.filter((r) => r.id !== reviewId) : prev));
+  }, []);
 
   const signInWithGoogle = useCallback(async () => {
     try {
@@ -664,54 +683,113 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [pushToast]
   );
 
-  const value: StoreContextValue = {
-    route,
-    navigate,
-    user,
-    authReady,
-    isAdmin,
-    customerProfile,
-    refreshCustomerProfile,
-    signInWithGoogle,
-    signOutUser,
-    products,
-    categories,
-    inventoryMap,
-    coupons,
-    reviews,
-    catalogLoading,
-    storeSettings,
-    updateLocalStoreSettings,
-    persistStoreSettings,
-    siteContent,
-    persistSiteContent,
-    resetSiteContent,
-    cart,
-    cartCount,
-    cartSubtotal,
-    appliedCoupon,
-    storeDiscountAmount,
-    couponDiscountAmount,
-    discountAmount,
-    effectiveGstRate,
-    addToCart,
-    updateCartQuantity,
-    removeFromCart,
-    clearCart,
-    applyCouponCode,
-    removeCoupon,
-    wishlistIds,
-    toggleWishlist,
-    isCartOpen,
-    setIsCartOpen,
-    isAuthModalOpen,
-    setIsAuthModalOpen,
-    isSearchOpen,
-    setIsSearchOpen,
-    toasts,
-    pushToast,
-    dismissToast,
-  };
+  const value = useMemo<StoreContextValue>(
+    () => ({
+      route,
+      navigate,
+      user,
+      authReady,
+      isAdmin,
+      customerProfile,
+      refreshCustomerProfile,
+      signInWithGoogle,
+      signOutUser,
+      products,
+      categories,
+      inventoryMap,
+      coupons,
+      reviews,
+      catalogLoading,
+      removeProductLocally,
+      restoreProductLocally,
+      removeCategoryLocally,
+      restoreCategoryLocally,
+      removeCouponLocally,
+      removeReviewLocally,
+      storeSettings,
+      updateLocalStoreSettings,
+      persistStoreSettings,
+      siteContent,
+      persistSiteContent,
+      resetSiteContent,
+      cart,
+      cartCount,
+      cartSubtotal,
+      appliedCoupon,
+      storeDiscountAmount,
+      couponDiscountAmount,
+      discountAmount,
+      effectiveGstRate,
+      addToCart,
+      updateCartQuantity,
+      removeFromCart,
+      clearCart,
+      applyCouponCode,
+      removeCoupon,
+      wishlistIds,
+      toggleWishlist,
+      isCartOpen,
+      setIsCartOpen,
+      isAuthModalOpen,
+      setIsAuthModalOpen,
+      isSearchOpen,
+      setIsSearchOpen,
+      toasts,
+      pushToast,
+      dismissToast,
+    }),
+    [
+      route,
+      navigate,
+      user,
+      authReady,
+      isAdmin,
+      customerProfile,
+      refreshCustomerProfile,
+      signInWithGoogle,
+      signOutUser,
+      products,
+      categories,
+      inventoryMap,
+      coupons,
+      reviews,
+      catalogLoading,
+      removeProductLocally,
+      restoreProductLocally,
+      removeCategoryLocally,
+      restoreCategoryLocally,
+      removeCouponLocally,
+      removeReviewLocally,
+      storeSettings,
+      updateLocalStoreSettings,
+      persistStoreSettings,
+      siteContent,
+      persistSiteContent,
+      resetSiteContent,
+      cart,
+      cartCount,
+      cartSubtotal,
+      appliedCoupon,
+      storeDiscountAmount,
+      couponDiscountAmount,
+      discountAmount,
+      effectiveGstRate,
+      addToCart,
+      updateCartQuantity,
+      removeFromCart,
+      clearCart,
+      applyCouponCode,
+      removeCoupon,
+      wishlistIds,
+      toggleWishlist,
+      isCartOpen,
+      isAuthModalOpen,
+      isSearchOpen,
+      toasts,
+      pushToast,
+      dismissToast,
+    ]
+  );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
 };
