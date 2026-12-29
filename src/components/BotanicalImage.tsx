@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Sprout } from 'lucide-react';
 import { sanitizeImageUrl } from '../lib/security';
 
@@ -29,12 +29,17 @@ export const BotanicalImage: React.FC<BotanicalImageProps> = ({
   priority = false,
 }) => {
   const resolvedSrc = resolveAssetUrl(src);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(priority);
 
   useEffect(() => {
     setFailed(false);
-    setLoaded(priority);
+    if (priority || (imgRef.current && imgRef.current.complete && imgRef.current.naturalWidth > 0)) {
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
   }, [priority, resolvedSrc]);
 
   if (!resolvedSrc || failed) {
@@ -54,6 +59,7 @@ export const BotanicalImage: React.FC<BotanicalImageProps> = ({
 
   return (
     <img
+      ref={imgRef}
       src={resolvedSrc}
       alt={alt}
       referrerPolicy="no-referrer"
@@ -62,7 +68,7 @@ export const BotanicalImage: React.FC<BotanicalImageProps> = ({
       fetchPriority={priority ? 'high' : 'auto'}
       onLoad={() => setLoaded(true)}
       onError={() => setFailed(true)}
-      className={`${aspectClass} ${className} transition-opacity duration-300 ${
+      className={`${aspectClass} ${className} transition-opacity duration-200 ${
         loaded ? 'opacity-100' : 'opacity-0'
       }`}
     />
