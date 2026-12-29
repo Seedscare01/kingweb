@@ -277,16 +277,15 @@ export function mergeSiteContent(partial?: Partial<SiteContent> | null): SiteCon
   if (!partial) return DEFAULT_SITE_CONTENT;
   return {
     brand: { ...DEFAULT_SITE_CONTENT.brand, ...(partial.brand || {}) },
-    headerNav:
-      Array.isArray(partial.headerNav) && partial.headerNav.length > 0
-        ? partial.headerNav.map((item) => {
-            if (Array.isArray(item.subItems)) return item;
-            const fallback = DEFAULT_SITE_CONTENT.headerNav.find(
-              (d) => d.id === item.id || d.category.toLowerCase() === (item.category || '').toLowerCase()
-            );
-            return fallback?.subItems ? { ...item, subItems: fallback.subItems } : item;
-          })
-        : DEFAULT_SITE_CONTENT.headerNav,
+    headerNav: Array.isArray(partial.headerNav)
+      ? partial.headerNav.map((item) => {
+          if (Array.isArray(item.subItems)) return item;
+          const fallback = DEFAULT_SITE_CONTENT.headerNav.find(
+            (d) => d.id === item.id || d.category.toLowerCase() === (item.category || '').toLowerCase()
+          );
+          return fallback?.subItems ? { ...item, subItems: fallback.subItems } : item;
+        })
+      : DEFAULT_SITE_CONTENT.headerNav,
     announcement: { ...DEFAULT_SITE_CONTENT.announcement, ...(partial.announcement || {}) },
     contact: { ...DEFAULT_SITE_CONTENT.contact, ...(partial.contact || {}) },
     social: { ...DEFAULT_SITE_CONTENT.social, ...(partial.social || {}) },
@@ -294,45 +293,38 @@ export function mergeSiteContent(partial?: Partial<SiteContent> | null): SiteCon
     hero: {
       ...DEFAULT_SITE_CONTENT.hero,
       ...(partial.hero || {}),
-      stats:
-        Array.isArray(partial.hero?.stats) && partial.hero.stats.length > 0
-          ? partial.hero.stats
-          : DEFAULT_SITE_CONTENT.hero.stats,
+      stats: Array.isArray(partial.hero?.stats)
+        ? partial.hero.stats
+        : DEFAULT_SITE_CONTENT.hero.stats,
     },
     sections: { ...DEFAULT_SITE_CONTENT.sections, ...(partial.sections || {}) },
     promo: { ...DEFAULT_SITE_CONTENT.promo, ...(partial.promo || {}) },
-    whyChooseUs:
-      Array.isArray(partial.whyChooseUs) && partial.whyChooseUs.length > 0
-        ? partial.whyChooseUs
-        : DEFAULT_SITE_CONTENT.whyChooseUs,
-    stylingInspiration:
-      Array.isArray(partial.stylingInspiration) && partial.stylingInspiration.length > 0
-        ? partial.stylingInspiration
-        : DEFAULT_SITE_CONTENT.stylingInspiration,
+    whyChooseUs: Array.isArray(partial.whyChooseUs)
+      ? partial.whyChooseUs
+      : DEFAULT_SITE_CONTENT.whyChooseUs,
+    stylingInspiration: Array.isArray(partial.stylingInspiration)
+      ? partial.stylingInspiration
+      : DEFAULT_SITE_CONTENT.stylingInspiration,
     newsletter: {
       ...DEFAULT_SITE_CONTENT.newsletter,
       ...(partial.newsletter || {}),
-      lookbookImages:
-        Array.isArray(partial.newsletter?.lookbookImages) &&
-        partial.newsletter.lookbookImages.length > 0
-          ? partial.newsletter.lookbookImages
-          : DEFAULT_SITE_CONTENT.newsletter.lookbookImages,
+      lookbookImages: Array.isArray(partial.newsletter?.lookbookImages)
+        ? partial.newsletter.lookbookImages
+        : DEFAULT_SITE_CONTENT.newsletter.lookbookImages,
     },
     about: {
       ...DEFAULT_SITE_CONTENT.about,
       ...(partial.about || {}),
-      paragraphs:
-        Array.isArray(partial.about?.paragraphs) && partial.about.paragraphs.length > 0
-          ? partial.about.paragraphs
-          : DEFAULT_SITE_CONTENT.about.paragraphs,
+      paragraphs: Array.isArray(partial.about?.paragraphs)
+        ? partial.about.paragraphs
+        : DEFAULT_SITE_CONTENT.about.paragraphs,
     },
     careGuide: {
       ...DEFAULT_SITE_CONTENT.careGuide,
       ...(partial.careGuide || {}),
-      guides:
-        Array.isArray(partial.careGuide?.guides) && partial.careGuide.guides.length > 0
-          ? partial.careGuide.guides
-          : DEFAULT_SITE_CONTENT.careGuide.guides,
+      guides: Array.isArray(partial.careGuide?.guides)
+        ? partial.careGuide.guides
+        : DEFAULT_SITE_CONTENT.careGuide.guides,
     },
     policies: {
       privacy: {
