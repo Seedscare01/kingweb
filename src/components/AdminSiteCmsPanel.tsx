@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -179,14 +179,17 @@ export const AdminSiteCmsPanel: React.FC = () => {
   const [draft, setDraft] = useState<SiteContent>(siteContent);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
 
   useEffect(() => {
-    setDraft(siteContent);
-    setDirty(false);
+    if (!dirtyRef.current) {
+      setDraft(siteContent);
+    }
   }, [siteContent]);
 
   const patchDraft = (updater: (prev: SiteContent) => SiteContent) => {
     setDraft((prev) => updater(prev));
+    dirtyRef.current = true;
     setDirty(true);
   };
 
@@ -194,6 +197,7 @@ export const AdminSiteCmsPanel: React.FC = () => {
     setSaving(true);
     try {
       await persistSiteContent(draft);
+      dirtyRef.current = false;
       setDirty(false);
       pushToast('Website content published', 'All changes are now live on the storefront.');
     } catch {
@@ -208,6 +212,7 @@ export const AdminSiteCmsPanel: React.FC = () => {
     try {
       await resetSiteContent();
       setDraft(DEFAULT_SITE_CONTENT);
+      dirtyRef.current = false;
       setDirty(false);
       pushToast('Defaults restored', 'Website content has been reset to factory defaults.', 'info');
     } catch {
