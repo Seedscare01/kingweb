@@ -353,7 +353,7 @@ export function subscribeProducts(
   return onSnapshot(
     query(collection(db, path), limit(100)),
     (snap) => {
-      const items = snap.docs.map((d) => d.data() as Product);
+      const items = snap.docs.map((d) => ({ ...(d.data() as Product), id: d.id }));
       onData(items);
     },
     (error) => {
@@ -367,15 +367,19 @@ export function subscribeProducts(
   );
 }
 
-export function subscribeCategories(onData: (items: Category[]) => void) {
+export function subscribeCategories(
+  onData: (items: Category[]) => void,
+  onError?: (err: unknown) => void
+) {
   const path = 'categories';
   return onSnapshot(
     query(collection(db, path), orderBy('displayOrder', 'asc'), limit(50)),
     (snap) => {
-      const items = snap.docs.map((d) => d.data() as Category);
+      const items = snap.docs.map((d) => ({ ...(d.data() as Category), id: d.id }));
       onData(items);
     },
     (error) => {
+      if (onError) onError(error);
       try {
         handleFirestoreError(error, OperationType.LIST, path);
       } catch {
@@ -385,14 +389,18 @@ export function subscribeCategories(onData: (items: Category[]) => void) {
   );
 }
 
-export function subscribeInventory(onData: (items: InventoryRecord[]) => void) {
+export function subscribeInventory(
+  onData: (items: InventoryRecord[]) => void,
+  onError?: (err: unknown) => void
+) {
   const path = 'inventory';
   return onSnapshot(
     query(collection(db, path), limit(150)),
     (snap) => {
-      onData(snap.docs.map((d) => d.data() as InventoryRecord));
+      onData(snap.docs.map((d) => ({ ...(d.data() as InventoryRecord), productId: d.id })));
     },
     (error) => {
+      if (onError) onError(error);
       try {
         handleFirestoreError(error, OperationType.LIST, path);
       } catch {
@@ -402,14 +410,18 @@ export function subscribeInventory(onData: (items: InventoryRecord[]) => void) {
   );
 }
 
-export function subscribeApprovedReviews(onData: (items: Review[]) => void) {
+export function subscribeApprovedReviews(
+  onData: (items: Review[]) => void,
+  onError?: (err: unknown) => void
+) {
   const path = 'reviews';
   return onSnapshot(
     query(collection(db, path), where('status', '==', 'approved'), limit(100)),
     (snap) => {
-      onData(snap.docs.map((d) => d.data() as Review));
+      onData(snap.docs.map((d) => ({ ...(d.data() as Review), id: d.id })));
     },
     (error) => {
+      if (onError) onError(error);
       try {
         handleFirestoreError(error, OperationType.LIST, path);
       } catch {
@@ -419,14 +431,18 @@ export function subscribeApprovedReviews(onData: (items: Review[]) => void) {
   );
 }
 
-export function subscribeActiveCoupons(onData: (items: Coupon[]) => void) {
+export function subscribeActiveCoupons(
+  onData: (items: Coupon[]) => void,
+  onError?: (err: unknown) => void
+) {
   const path = 'coupons';
   return onSnapshot(
     query(collection(db, path), where('active', '==', true), limit(50)),
     (snap) => {
-      onData(snap.docs.map((d) => d.data() as Coupon));
+      onData(snap.docs.map((d) => ({ ...(d.data() as Coupon), id: d.id })));
     },
     (error) => {
+      if (onError) onError(error);
       try {
         handleFirestoreError(error, OperationType.LIST, path);
       } catch {
@@ -859,8 +875,10 @@ export async function adminUpsertProduct(product: Product, isNew: boolean): Prom
 export async function adminDeleteProduct(productId: string): Promise<void> {
   const path = `products/${productId}`;
   try {
-    await deleteDoc(doc(db, 'products', productId));
-    await deleteDoc(doc(db, 'inventory', productId)).catch(() => {});
+    await withTimeout(deleteDoc(doc(db, 'products', productId)), 10000, 'Delete product');
+    await withTimeout(deleteDoc(doc(db, 'inventory', productId)), 6000, 'Delete inventory').catch(
+      () => {}
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -894,7 +912,7 @@ export async function adminUpsertCategory(cat: Category, isNew: boolean): Promis
 export async function adminDeleteCategory(categoryId: string): Promise<void> {
   const path = `categories/${categoryId}`;
   try {
-    await deleteDoc(doc(db, 'categories', categoryId));
+    await withTimeout(deleteDoc(doc(db, 'categories', categoryId)), 10000, 'Delete category');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -933,7 +951,7 @@ export async function adminFetchAllOrders(): Promise<Order[]> {
       10000,
       'Admin orders fetch'
     );
-    return snap.docs.map((d) => d.data() as Order);
+    return snap.docs.map((d) => ({ ...(d.data() as Order), id: d.id }));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -959,7 +977,7 @@ export async function adminFetchAllCustomers(): Promise<Customer[]> {
       10000,
       'Admin customers fetch'
     );
-    return snap.docs.map((d) => d.data() as Customer);
+    return snap.docs.map((d) => ({ ...(d.data() as Customer), uid: d.id }));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -973,7 +991,7 @@ export async function adminFetchAllCoupons(): Promise<Coupon[]> {
       10000,
       'Admin coupons fetch'
     );
-    return snap.docs.map((d) => d.data() as Coupon);
+    return snap.docs.map((d) => ({ ...(d.data() as Coupon), id: d.id }));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -1008,7 +1026,7 @@ export async function adminUpsertCoupon(coupon: Coupon, isNew: boolean): Promise
 export async function adminDeleteCoupon(couponId: string): Promise<void> {
   const path = `coupons/${couponId}`;
   try {
-    await deleteDoc(doc(db, 'coupons', couponId));
+    await withTimeout(deleteDoc(doc(db, 'coupons', couponId)), 10000, 'Delete coupon');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1022,7 +1040,7 @@ export async function adminFetchAllReviews(): Promise<Review[]> {
       10000,
       'Admin reviews fetch'
     );
-    return snap.docs.map((d) => d.data() as Review);
+    return snap.docs.map((d) => ({ ...(d.data() as Review), id: d.id }));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -1074,7 +1092,7 @@ export async function adminUpsertReview(review: Review, isNew: boolean): Promise
 export async function adminDeleteReview(reviewId: string): Promise<void> {
   const path = `reviews/${reviewId}`;
   try {
-    await deleteDoc(doc(db, 'reviews', reviewId));
+    await withTimeout(deleteDoc(doc(db, 'reviews', reviewId)), 10000, 'Delete review');
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
