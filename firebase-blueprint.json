@@ -225,6 +225,7 @@
       "type": "object",
       "properties": {
         "brand": { "type": "object" },
+        "headerNav": { "type": "array", "description": "Up to 8 admin-editable header navigation headings and category filters" },
         "announcement": { "type": "object" },
         "contact": { "type": "object" },
         "social": { "type": "object" },
